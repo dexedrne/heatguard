@@ -1,0 +1,139 @@
+import contextlib
+import importlib.machinery
+import importlib.util
+import io
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+tool = Path(__file__).resolve().with_name("heatguard")
+loader = importlib.machinery.SourceFileLoader("heatguard", str(tool))
+spec = importlib.util.spec_from_loader(loader.name, loader)
+hg = importlib.util.module_from_spec(spec)
+loader.exec_module(hg)
+
+
+class Tests(unittest.TestCase):
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.root = Path(scratch.name)
+        self.cache = patch.dict(os.environ, {"XDG_CACHE_HOME": scratch.name})
+        self.cache.start()
+        self.addCleanup(self.cache.stop)
+
+    def sensor(self, index, name, label, value):
+        hw = self.root / "hwmon" / ("hwmon" + str(index))
+        hw.mkdir(parents=True)
+        (hw / "name").write_text(name)
+        (hw / "temp1_label").write_text(label)
+        path = hw / "temp1_input"
+        path.write_text(value)
+        return path
+
+    def test_choose_hottest_cpu_only(self):
+        self.sensor(1, "k10temp", "Tctl", "59500")
+        self.sensor(2, "coretemp", "Package id 0", "62000")
+        self.sensor(3, "nvme", "Composite", "89000")
+        self.sensor(4, "amdgpu", "edge", "93000")
+        self.assertEqual(hg.hottest(hg.sensors(self.root)), ("coretemp/Package id 0", 62.0))
+
+    def test_fallback_thermal_zone(self):
+        zone = self.root / "thermal/thermal_zone0"
+        zone.mkdir(parents=True)
+        (zone / "type").write_text("acpitz")
+        (zone / "temp").write_text("43000")
+        self.assertEqual(hg.sensors(self.root), [])
+        (zone / "type").write_text("x86_pkg_temp")
+        self.assertEqual(hg.hottest(hg.sensors(self.root))[1], 43)
+
+    def test_fail_closed(self):
+        with self.assertRaises(RuntimeError):
+            hg.hottest([])
+        self.sensor(0, "k10temp", "Tdie", "42000")
+        temp = self.sensor(1, "k10temp", "Tctl", "0")
+        for value in ("0", "-100", "900000", "invalid", ""):
+            temp.write_text(value)
+            with self.assertRaises(RuntimeError):
+                hg.hottest(hg.sensors(self.root))
+        inputs = hg.sensors(self.root)
+        temp.unlink()
+        with self.assertRaises(RuntimeError):
+            hg.hottest(inputs)
+
+    def test_cooldown_resets_after_rebound(self):
+        gate = hg.Gate(80, 70)
+        values = [78, 80, 79, 70, 69, 71, 70, 69, 70, 75]
+        self.assertEqual([gate.ready(v) for v in values],
+                         [True, False, False, False, False, False, False, False, True, True])
+
+    def test_cpuset(self):
+        self.assertEqual(hg.assign({2, 5, 7, 9}, 1, 2), {7, 9})
+        self.assertEqual(hg.assign({3, 6, 8}, 1, 2), {8, 3})
+        self.assertEqual(hg.assign({6}, 0, 8), {6})
+
+    def test_private_slots(self):
+        public = self.root / "public"
+        public.mkdir()
+        public.chmod(0o755)
+        with self.assertRaises(RuntimeError):
+            hg.reserve(public, 1)
+        (self.root / "slot-0").symlink_to(self.root / "other")
+        with self.assertRaises(OSError):
+            hg.reserve(self.root, 1)
+
+    def test_no_launch_while_hot(self):
+        with patch.object(hg, "hottest", return_value=("cpu", 86)), \
+             patch.object(hg, "reserve") as reserve, contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(hg.main(["run", "--timeout", "0", "--", "never"]), 75)
+            reserve.assert_not_called()
+
+    def test_invalid_settings(self):
+        for options in (["--hot", "70"], ["--timeout", "nan"], ["--jobs", "0"], ["--cpus", "0"]):
+            with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+                hg.main(["run", *options, "--", "never"])
+
+
+# Use a synthetic reading for the subprocess. Never load the CPU to test throttling.
+LAUNCH = """
+import runpy, sys
+main = runpy.run_path(sys.argv[1])['main']
+main.__globals__['hottest'] = lambda inputs: ('test', 52.0)
+sys.exit(main(sys.argv[2:]))
+"""
+
+
+class Foreground(unittest.TestCase):
+    def test_two_workers_and_release(self):
+        with tempfile.TemporaryDirectory() as cache:
+            env = dict(os.environ, XDG_CACHE_HOME=cache)
+            base = [sys.executable, "-I", "-c", LAUNCH, str(tool), "run", "--cpus", "1",
+                    "--jobs", "1", "--timeout", "0", "--", sys.executable, "-I", "-c"]
+            worker = ("import os,sys; print(len(os.sched_getaffinity(0)), os.nice(0),flush=True);"
+                      "sys.stdin.readline()")
+            allowed = os.sched_getaffinity(0)
+            with subprocess.Popen(base+[worker], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                  stderr=subprocess.PIPE, text=True, env=env) as first:
+                try:
+                    cpus, nice = map(int,first.stdout.readline().split())
+                    self.assertEqual(cpus, 1)
+                    self.assertGreaterEqual(nice, 10)
+                    blocked = subprocess.run(base+["raise SystemExit(88)"], env=env,
+                                             capture_output=True, timeout=5)
+                    self.assertEqual(blocked.returncode, 75)
+                finally:
+                    first.communicate(input="done\n", timeout=5)
+                self.assertEqual(first.returncode, 0)
+            result = subprocess.run(base+["import sys; print(sys.argv[1]); sys.exit(17)", "$HOME with spaces"],
+                                    env=env, capture_output=True, text=True, timeout=5)
+            self.assertEqual(result.stdout.strip(), "$HOME with spaces")
+            self.assertEqual(result.returncode, 17)
+            self.assertEqual(allowed, os.sched_getaffinity(0))
+
+
+if __name__ == "__main__":
+    unittest.main()
