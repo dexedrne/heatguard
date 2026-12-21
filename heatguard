@@ -7,6 +7,7 @@ import json
 import math
 import os
 from pathlib import Path
+import signal
 import stat
 import sys
 import time
@@ -100,10 +101,11 @@ def reserve(directory, jobs):
     return None
 
 
-def assign(allowed, slot, count):
+def assign(allowed, slot, count, jobs):
     cpus = sorted(allowed)
     size = min(count, len(cpus))
-    return {cpus[(slot * size + i) % len(cpus)] for i in range(size)}
+    start = slot * len(cpus) // jobs
+    return {cpus[(start + i) % len(cpus)] for i in range(size)}
 
 
 def log(message):
@@ -127,23 +129,28 @@ def run(args, inputs):
             slot, fd = held
             try:
                 # Only change this process, then replace it with the requested command.
-                cpus = assign(os.sched_getaffinity(0), slot, args.cpus)
+                cpus = assign(os.sched_getaffinity(0), slot, args.cpus, args.jobs)
                 os.sched_setaffinity(0, cpus)
                 priority = os.getpriority(os.PRIO_PROCESS, 0)
                 if priority < 10:
                     os.nice(10 - priority)
                 os.set_inheritable(fd, True)
+                os.environ["HEATGUARD_ACTIVE"] = str(directory)
                 log(f"{name} {value:.1f}°C · slot {slot+1}/{args.jobs} · {len(cpus)} logical CPUs")
                 try:
+                    signal.signal(signal.SIGPIPE, signal.SIG_DFL)
                     os.execvp(args.command[0], args.command)
-                except FileNotFoundError:
+                except (FileNotFoundError, NotADirectoryError):
                     log("Cannot find the command or its interpreter.")
                     return 127
-                except PermissionError:
+                except OSError:
                     log("Command is not executable.")
                     return 126
             finally:
                 os.close(fd)
+        if ready and os.environ.get("HEATGUARD_ACTIVE") == str(directory):
+            log("Nested run would wait for a slot held by its parent. Wrap only one level.")
+            return 75
         state = "waiting for a slot" if ready else f"cooling to {args.resume}°C"
         if state != previous:
             log(f"{value:.1f}°C · {state}")

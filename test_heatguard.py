@@ -2,8 +2,10 @@ import contextlib
 import importlib.machinery
 import importlib.util
 import io
+import json
 import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 import tempfile
@@ -72,9 +74,11 @@ class Tests(unittest.TestCase):
                          [True, False, False, False, False, False, False, False, True, True])
 
     def test_cpuset(self):
-        self.assertEqual(hg.assign({2, 5, 7, 9}, 1, 2), {7, 9})
-        self.assertEqual(hg.assign({3, 6, 8}, 1, 2), {8, 3})
-        self.assertEqual(hg.assign({6}, 0, 8), {6})
+        self.assertEqual(hg.assign({2, 5, 7, 9}, 1, 2, 2), {7, 9})
+        self.assertEqual(hg.assign({3, 6, 8}, 1, 2, 2), {6, 8})
+        self.assertEqual(hg.assign({6}, 0, 8, 2), {6})
+        cpus = set(range(16))
+        self.assertTrue(hg.assign(cpus, 0, 4, 2).isdisjoint(hg.assign(cpus, 1, 2, 2)))
 
     def test_private_slots(self):
         public = self.root / "public"
@@ -92,6 +96,21 @@ class Tests(unittest.TestCase):
             self.assertEqual(hg.main(["run", "--timeout", "0", "--", "never"]), 75)
             reserve.assert_not_called()
 
+    def test_status_json(self):
+        out = io.StringIO()
+        with patch.object(hg, "hottest", return_value=("cpu", 63.5)), contextlib.redirect_stdout(out):
+            self.assertEqual(hg.main(["status", "--json"]), 0)
+        self.assertEqual(json.loads(out.getvalue()), {
+            "sensor": "cpu", "celsius": 63.5, "allowed_cpus": len(os.sched_getaffinity(0)),
+        })
+
+    def test_timeout_while_cooling(self):
+        with patch.object(hg, "hottest", return_value=("cpu", 86)), \
+             patch.object(hg.time, "monotonic", side_effect=[10, 10, 11]), \
+             patch.object(hg.time, "sleep") as sleep, contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(hg.main(["run", "--timeout", "1", "--", "never"]), 75)
+            sleep.assert_called_once_with(1)
+
     def test_invalid_settings(self):
         for options in (["--hot", "70"], ["--timeout", "nan"], ["--jobs", "0"], ["--cpus", "0"]):
             with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
@@ -108,6 +127,15 @@ sys.exit(main(sys.argv[2:]))
 
 
 class Foreground(unittest.TestCase):
+    def test_nested_run_and_exec(self):
+        with tempfile.TemporaryDirectory() as cache:
+            env = dict(os.environ, XDG_CACHE_HOME=cache)
+            base = [sys.executable, "-I", "-c", LAUNCH, str(tool), "run", "--jobs", "1", "--"]
+            for command, code in [(base + ["true"], 75), (["sh", "-c", "kill -PIPE $$"], -signal.SIGPIPE),
+                                  ([cache], 126), ([cache + "/missing"], 127)]:
+                result = subprocess.run(base + command, env=env, capture_output=True, timeout=5)
+                self.assertEqual(result.returncode, code, result.stderr)
+
     def test_two_workers_and_release(self):
         with tempfile.TemporaryDirectory() as cache:
             env = dict(os.environ, XDG_CACHE_HOME=cache)

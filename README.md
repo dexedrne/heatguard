@@ -52,7 +52,7 @@ HeatGuard controls admission and initial CPU affinity. It does not pause, kill o
 | `--jobs` | 2 | Number of shared slots to consider, from 1 to 8 |
 | `--timeout` | Unlimited | Seconds to wait for admission. Use 0 for a single check |
 
-Use the same `--jobs` setting across terminals. The slot files live in `$XDG_CACHE_HOME/heatguard-slots` or `~/.cache/heatguard-slots`. Use a local filesystem and leave the files in place while jobs run. Empty files can remain after exit. Kernel locks determine occupancy. Slot selection has no FIFO guarantee.
+Use the same `--jobs` setting across terminals. Slot starting points are spaced across the allowed CPUs. Large requests can overlap. Wrap at one level only. A nested run in the same pool exits 75 if all slots are busy so it cannot wait forever on its parent. The slot files live in `$XDG_CACHE_HOME/heatguard-slots` or `~/.cache/heatguard-slots`. Use a local filesystem and leave the files in place while jobs run. Empty files can remain after exit. Kernel locks determine occupancy. Slot selection has no FIFO guarantee.
 
 This is for foreground jobs. The slot lock follows an inherited file descriptor. A program that closes unrelated descriptors can release it early, while a background descendant retaining it can hold it longer. Programs can change their own affinity. Limit worker counts separately when memory matters. Preserve any existing sandbox or site-specific launch wrapper.
 
@@ -60,7 +60,7 @@ This is for foreground jobs. The slot lock follows an inherited file descriptor.
 
 The tool recognizes AMD k10temp and zenpower Tctl/Tdie readings, Intel coretemp package and core readings, and selected Linux CPU thermal zones. It excludes generic ACPI, disk and GPU readings. Sensor values depend on the driver. See the kernel documentation for [k10temp](https://docs.kernel.org/hwmon/k10temp.html) and [coretemp](https://docs.kernel.org/hwmon/coretemp.html).
 
-Before launch, exit code 75 means the wait limit expired, 1 means a sensor or OS error, 2 means invalid options, and 126 or 127 means the command was unavailable. Once launched, the command owns its exit code.
+Before launch, exit code 75 means the wait limit expired or a nested run found no free slot, 1 means a sensor or OS error (including a lost sensor while waiting), 2 means invalid options, and 126 or 127 means the command was unavailable. Once launched, the command owns its exit code.
 
 ## Test
 
