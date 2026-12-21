@@ -104,6 +104,46 @@ class Tests(unittest.TestCase):
             "sensor": "cpu", "celsius": 63.5, "allowed_cpus": len(os.sched_getaffinity(0)),
         })
 
+    def test_status_all(self):
+        cpu = self.sensor(0, "k10temp", "Tctl", "59500")
+        core = self.sensor(1, "coretemp", "Core 0", "62000")
+        self.sensor(2, "nvme", "Composite", "89000")
+        out = io.StringIO()
+        with patch.object(hg, "sensors", return_value=hg.sensors(self.root)), \
+             contextlib.redirect_stdout(out):
+            self.assertEqual(hg.main(["status", "--all"]), 0)
+            self.assertEqual(hg.main(["status", "--all", "--json"]), 0)
+        first, second, data = out.getvalue().splitlines()
+        self.assertEqual(first, f"k10temp/Tctl  59.5°C  ·  {cpu}")
+        self.assertEqual(second, f"coretemp/Core 0  62.0°C  ·  {core}")
+        self.assertEqual(json.loads(data), {"sensors": [
+            {"sensor": "k10temp/Tctl", "celsius": 59.5, "path": str(cpu)},
+            {"sensor": "coretemp/Core 0", "celsius": 62.0, "path": str(core)},
+        ]})
+
+    def test_status_all_shows_failed_sensor(self):
+        self.sensor(0, "k10temp", "Tdie", "42000")
+        bad = self.sensor(1, "k10temp", "Tctl", "0")
+        out = io.StringIO()
+        with patch.object(hg, "sensors", return_value=hg.sensors(self.root)), \
+             patch.object(hg, "reserve") as reserve, contextlib.redirect_stdout(out):
+            for args in (["status", "--all"], ["status", "--all", "--json"],
+                         ["status"], ["run", "--timeout", "0", "--", "never"]):
+                with self.assertRaises(RuntimeError):
+                    hg.main(args)
+            reserve.assert_not_called()
+        good_line, bad_line, data = out.getvalue().splitlines()
+        self.assertIn("42.0°C", good_line)
+        self.assertEqual(bad_line, f"k10temp/Tctl  unavailable  ·  {bad}")
+        self.assertEqual([row["celsius"] for row in json.loads(data)["sensors"]], [42.0, None])
+
+    def test_status_all_without_sensors(self):
+        out = io.StringIO()
+        with patch.object(hg, "sensors", return_value=[]), contextlib.redirect_stdout(out):
+            with self.assertRaises(RuntimeError):
+                hg.main(["status", "--all", "--json"])
+        self.assertEqual(json.loads(out.getvalue()), {"sensors": []})
+
     def test_timeout_while_cooling(self):
         with patch.object(hg, "hottest", return_value=("cpu", 86)), \
              patch.object(hg.time, "monotonic", side_effect=[10, 10, 11]), \

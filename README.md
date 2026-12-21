@@ -60,6 +60,19 @@ This is for foreground jobs. The slot lock follows an inherited file descriptor.
 
 The tool recognizes AMD k10temp and zenpower Tctl/Tdie readings, Intel coretemp package and core readings, and selected Linux CPU thermal zones. It excludes generic ACPI, disk and GPU readings. Sensor values depend on the driver. See the kernel documentation for [k10temp](https://docs.kernel.org/hwmon/k10temp.html) and [coretemp](https://docs.kernel.org/hwmon/coretemp.html).
 
+If a reading looks wrong or `status` fails, list every sensor HeatGuard considers. Thermal zones appear only when no recognized hwmon sensor exists.
+
+```sh
+./heatguard status --all
+./heatguard status --all --json
+```
+
+Each entry shows the sensor name, its reading and the file it came from. A missing or invalid reading appears as `unavailable`, or `null` in JSON. In that case, or when no sensor is found, the command prints the list and exits 1. Such a reading also keeps `run` from starting a command. Example JSON output follows.
+
+```json
+{"sensors": [{"sensor": "k10temp/Tctl", "celsius": 52.5, "path": "/sys/class/hwmon/hwmon2/temp1_input"}]}
+```
+
 Before launch, exit code 75 means the wait limit expired or a nested run found no free slot, 1 means a sensor or OS error (including a lost sensor while waiting), 2 means invalid options, and 126 or 127 means the command was unavailable. Once launched, the command owns its exit code.
 
 ## Test

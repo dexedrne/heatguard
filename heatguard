@@ -15,6 +15,7 @@ import time
 VERSION = "1.0.0"
 POLL = 2
 MAX_SLOTS = 8
+SENSOR_ERROR = "CPU sensor unavailable. Check Linux hwmon or thermal zone support."
 
 
 def read(path):
@@ -56,8 +57,21 @@ def sensors(root=Path("/sys/class")):
 def hottest(inputs):
     readings = [(name, temperature(path)) for name, path in inputs]
     if not readings or any(value is None for _, value in readings):
-        raise RuntimeError("CPU sensor unavailable. Check Linux hwmon or thermal zone support.")
+        raise RuntimeError(SENSOR_ERROR)
     return max(readings, key=lambda item: item[1])
+
+
+def show_all(inputs, as_json):
+    """Print every recognized sensor, including failed ones, then fail like hottest()."""
+    rows = [dict(sensor=name, celsius=temperature(path), path=str(path)) for name, path in inputs]
+    if as_json:
+        print(json.dumps(dict(sensors=rows)), flush=True)
+    else:
+        for row in rows:
+            value = "unavailable" if row["celsius"] is None else f"{row['celsius']:.1f}°C"
+            print(f"{row['sensor']}  {value}  ·  {row['path']}", flush=True)
+    if not rows or any(row["celsius"] is None for row in rows):
+        raise RuntimeError(SENSOR_ERROR)
 
 
 class Gate:
@@ -170,6 +184,7 @@ def main(argv=None):
     parser.add_argument("--version", action="version", version="HeatGuard " + VERSION)
     sub = parser.add_subparsers(dest="action", required=True)
     status = sub.add_parser("status", help="show the hottest detected CPU reading")
+    status.add_argument("--all", action="store_true", help="list every recognized CPU sensor and its path")
     status.add_argument("--json", action="store_true")
     status.add_argument("--watch", action="store_true", help="repeat every two seconds")
     job = sub.add_parser("run", help="wait for a cool CPU and a slot, then run a foreground command")
@@ -197,12 +212,15 @@ def main(argv=None):
     if args.action == "run":
         return run(args, inputs)
     while True:
-        name, value = hottest(inputs)
-        count = len(os.sched_getaffinity(0))
-        if args.json:
-            print(json.dumps(dict(sensor=name, celsius=value, allowed_cpus=count)), flush=True)
+        if args.all:
+            show_all(inputs, args.json)
         else:
-            print(f"{name}  {value:.1f}°C  ·  {count} logical CPUs available", flush=True)
+            name, value = hottest(inputs)
+            count = len(os.sched_getaffinity(0))
+            if args.json:
+                print(json.dumps(dict(sensor=name, celsius=value, allowed_cpus=count)), flush=True)
+            else:
+                print(f"{name}  {value:.1f}°C  ·  {count} logical CPUs available", flush=True)
         if not args.watch:
             return 0
         time.sleep(POLL)
