@@ -86,6 +86,10 @@ class Tests(unittest.TestCase):
         public.chmod(0o755)
         with self.assertRaises(RuntimeError):
             hg.reserve(public, 1)
+        alias = self.root / "alias"
+        alias.symlink_to(self.root)
+        with self.assertRaises(RuntimeError):
+            hg.reserve(alias, 1)
         (self.root / "slot-0").symlink_to(self.root / "other")
         with self.assertRaises(OSError):
             hg.reserve(self.root, 1)
@@ -175,6 +179,36 @@ class Foreground(unittest.TestCase):
                                   ([cache], 126), ([cache + "/missing"], 127)]:
                 result = subprocess.run(base + command, env=env, capture_output=True, timeout=5)
                 self.assertEqual(result.returncode, code, result.stderr)
+
+    def test_nested_run_compares_directories_not_paths(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            real, other, alias, moved = (Path(scratch) / name for name in ("real", "other", "alias", "moved"))
+            real.mkdir()
+            other.mkdir()
+            alias.symlink_to(real)
+            moved.symlink_to(real)
+            # Keep the distinct cache busy so its nested runs reach the same-directory check.
+            _, fd = hg.reserve(other / "heatguard-slots", 1)
+            self.addCleanup(os.close, fd)
+            # Both outcomes exit 75. A zero timeout keeps a missed alias from hanging, so check the message.
+            base = [sys.executable, "-I", "-c", LAUNCH, str(tool), "run", "--jobs", "1", "--timeout", "0", "--"]
+            repoint = ["sh", "-c", 'ln -sfn "$1" "$2" && shift 2 && exec "$@"', "sh", str(other), str(moved)]
+            nested, waited = "Nested run would wait", "Wait limit reached"
+            legacy = dict(os.environ, XDG_CACHE_HOME=str(other), HEATGUARD_ACTIVE=str(other / "heatguard-slots"))
+            result = subprocess.run(base + ["true"], env=legacy, capture_output=True, text=True, timeout=5)
+            self.assertEqual(result.returncode, 75, result.stderr)
+            self.assertIn(nested, result.stderr)
+            for label, outer, before, inner, expected in [
+                    ("alias of parent cache", real, [], alias, nested),
+                    ("parent used the alias", alias, [], real, nested),
+                    ("distinct cache", real, [], other, waited),
+                    ("alias repointed to a distinct cache", moved, repoint, moved, waited)]:
+                with self.subTest(label):
+                    command = base + before + ["env", f"XDG_CACHE_HOME={inner}"] + base + ["true"]
+                    result = subprocess.run(command, env=dict(os.environ, XDG_CACHE_HOME=str(outer)),
+                                            capture_output=True, text=True, timeout=5)
+                    self.assertEqual(result.returncode, 75, result.stderr)
+                    self.assertIn(expected, result.stderr)
 
     def test_two_workers_and_release(self):
         with tempfile.TemporaryDirectory() as cache:

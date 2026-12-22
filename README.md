@@ -52,7 +52,7 @@ HeatGuard controls admission and initial CPU affinity. It does not pause, kill o
 | `--jobs` | 2 | Number of shared slots to consider, from 1 to 8 |
 | `--timeout` | Unlimited | Seconds to wait for admission. Use 0 for a single check |
 
-Use the same `--jobs` setting across terminals. Slot starting points are spaced across the allowed CPUs. Large requests can overlap. Wrap at one level only. A nested run in the same pool exits 75 if all slots are busy so it cannot wait forever on its parent. The slot files live in `$XDG_CACHE_HOME/heatguard-slots` or `~/.cache/heatguard-slots`. Use a local filesystem and leave the files in place while jobs run. Empty files can remain after exit. Kernel locks determine occupancy. Slot selection has no FIFO guarantee.
+Use the same `--jobs` setting across terminals. Slot starting points are spaced across the allowed CPUs. Large requests can overlap. Wrap at one level only. A nested run in the same pool exits 75 if all slots are busy so it cannot wait forever on its parent. A symlink to the same cache counts as the same pool. The slot files live in `$XDG_CACHE_HOME/heatguard-slots` or `~/.cache/heatguard-slots`. Use a local filesystem and leave the files in place while jobs run. Empty files can remain after exit. Kernel locks determine occupancy. Slot selection has no FIFO guarantee.
 
 This is for foreground jobs. The slot lock follows an inherited file descriptor. A program that closes unrelated descriptors can release it early, while a background descendant retaining it can hold it longer. Programs can change their own affinity. Limit worker counts separately when memory matters. Preserve any existing sandbox or site-specific launch wrapper.
 

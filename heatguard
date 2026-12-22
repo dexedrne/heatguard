@@ -115,6 +115,12 @@ def reserve(directory, jobs):
     return None
 
 
+def identity(directory):
+    """Name a slot directory by device and inode, so path aliases compare equal."""
+    info = directory.lstat()
+    return f"{info.st_dev}:{info.st_ino}"
+
+
 def assign(allowed, slot, count, jobs):
     cpus = sorted(allowed)
     size = min(count, len(cpus))
@@ -149,7 +155,7 @@ def run(args, inputs):
                 if priority < 10:
                     os.nice(10 - priority)
                 os.set_inheritable(fd, True)
-                os.environ["HEATGUARD_ACTIVE"] = str(directory)
+                os.environ["HEATGUARD_ACTIVE"] = identity(directory)
                 log(f"{name} {value:.1f}°C · slot {slot+1}/{args.jobs} · {len(cpus)} logical CPUs")
                 try:
                     signal.signal(signal.SIGPIPE, signal.SIG_DFL)
@@ -162,7 +168,8 @@ def run(args, inputs):
                     return 126
             finally:
                 os.close(fd)
-        if ready and os.environ.get("HEATGUARD_ACTIVE") == str(directory):
+        # Older parents stored the literal slot path.
+        if ready and os.environ.get("HEATGUARD_ACTIVE") in (identity(directory), str(directory)):
             log("Nested run would wait for a slot held by its parent. Wrap only one level.")
             return 75
         state = "waiting for a slot" if ready else f"cooling to {args.resume}°C"
