@@ -36,3 +36,5 @@ It only decides when a job starts. It doesn't slow down or stop a running job, s
 For a one-time check of memory and disk, or a list of jobs, use `agent-run` and `agent-batch` from [agent-tools](https://github.com/dexedrne/agent-tools). To lower the clocks of a hot AMD laptop, see [ryzen-tiers](https://github.com/dexedrne/ryzen-tiers).
 
 Tests: `python3 -B -m unittest -v`. They use made-up sensor readings and don't stress the CPU.
+
+MIT, see [LICENSE](LICENSE).
