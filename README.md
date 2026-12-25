@@ -18,15 +18,15 @@ To use it in your own projects, copy it to a folder on your PATH and use the sam
 ```sh
 mkdir -p ~/.local/bin && cp heatguard ~/.local/bin/
 heatguard run -- make -j2
-heatguard run --hot 75 --resume 65 --jobs 1 -- make test
+heatguard run --hot 75 --resume 65 --cpus 4 -- make test
 heatguard status --watch
 ```
 
 ## Tune the queue
 
-- `--hot 80`, `--resume 70`: at 80°C a job waits until three readings in a row are at 70°C or lower.
-- `--cpus 2`: the most CPUs one job gets.
-- `--jobs 2`: how many jobs run at once. Use the same number everywhere.
+- `--hot 80`, `--resume 70`: at 80°C a job waits until three readings in a row are at 70°C or lower. These are the defaults.
+- `--cpus 2`: the most CPUs one job gets, 2 by default.
+- `--jobs 2`: how many jobs run at once, 2 by default. Use the same number in every terminal.
 - `--timeout 120`: give up after two minutes and exit 75. Without it, a job waits as long as it takes.
 
 It only decides when a job starts. It doesn't slow down or stop a running job, so keep your normal thermal protection on.
