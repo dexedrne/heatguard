@@ -22,6 +22,8 @@ heatguard run --hot 75 --resume 65 --jobs 1 -- make test
 heatguard status --watch
 ```
 
+## Tune the queue
+
 - `--hot 80`, `--resume 70`: at 80°C a job waits until three readings in a row are at 70°C or lower.
 - `--cpus 2`: the most CPUs one job gets.
 - `--jobs 2`: how many jobs run at once. Use the same number everywhere.
