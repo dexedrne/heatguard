@@ -1,0 +1,62 @@
+# HeatGuard details
+
+The [README](../README.md) shows how to start.
+
+## How a job starts
+
+1. HeatGuard reads the hottest recognized CPU sensor. If the reading is missing or invalid, the command stays unstarted.
+2. If this invocation sees 80°C or higher, it waits until three consecutive readings are at or below 70°C. Waiting jobs poll every two seconds.
+3. An available slot lets the command start at nice level 10 or lower priority, with affinity limited to two logical CPUs by default. Existing CPU restrictions are respected.
+4. The command replaces HeatGuard. Your terminal receives its output and exit status. No background watcher remains.
+
+HeatGuard controls admission and initial CPU affinity. It does not pause, kill or dynamically throttle running jobs. Temperature can still rise during a job. The threshold values are scheduling preferences. Keep your normal firmware and OS thermal protections enabled.
+
+## Options
+
+| Option | Default | Behavior |
+|---|---|---|
+| `--hot` | 80 | Hold a waiting command at or above this reading in °C |
+| `--resume` | 70 | Release after three cool samples at or below this reading in °C |
+| `--cpus` | 2 | Maximum logical CPUs in the initial affinity mask |
+| `--jobs` | 2 | Number of shared slots to consider, from 1 to 8 |
+| `--timeout` | Unlimited | Seconds to wait for admission. Use 0 for a single check |
+
+## Slots
+
+Use the same `--jobs` setting across terminals. Slot starting points are spaced across the allowed CPUs. Large requests can overlap. Slot selection has no FIFO guarantee.
+
+Wrap at one level only. A nested run in the same pool exits 75 if all slots are busy so it cannot wait forever on its parent. A symlink to the same cache counts as the same pool.
+
+The slot files live in `$XDG_CACHE_HOME/heatguard-slots` or `~/.cache/heatguard-slots`. Use a local filesystem and leave the files in place while jobs run. Empty files can remain after exit. Kernel locks determine occupancy.
+
+This is for foreground jobs. The slot lock follows an inherited file descriptor. A program that closes unrelated descriptors can release it early, while a background descendant retaining it can hold it longer. Programs can change their own affinity. Limit worker counts separately when memory matters. Preserve any existing sandbox or site-specific launch wrapper.
+
+## Sensors
+
+The tool recognizes AMD k10temp and zenpower Tctl/Tdie readings, Intel coretemp package and core readings, and selected Linux CPU thermal zones. It excludes generic ACPI, disk and GPU readings. Sensor values depend on the driver. See the kernel documentation for [k10temp](https://docs.kernel.org/hwmon/k10temp.html) and [coretemp](https://docs.kernel.org/hwmon/coretemp.html).
+
+If a reading looks wrong, list every sensor HeatGuard considers. Thermal zones appear only when no recognized hwmon sensor exists.
+
+```sh
+./heatguard status --all
+./heatguard status --all --json
+```
+
+Each entry shows the sensor name, its reading and the file it came from. A missing or invalid reading appears as `unavailable`, or `null` in JSON. In that case the command prints the list and exits 1. Such a reading also keeps `run` from starting a command. If no sensor is found at all, both commands say so and exit 1.
+
+## JSON for a status bar
+
+```sh
+./heatguard status --json
+```
+
+Example output from a machine with an AMD sensor, first for `--json`, then for `--all --json`:
+
+```json
+{"sensor": "k10temp/Tctl", "celsius": 52.5, "allowed_cpus": 16}
+{"sensors": [{"sensor": "k10temp/Tctl", "celsius": 52.5, "path": "/sys/class/hwmon/hwmon2/temp1_input"}]}
+```
+
+## Exit codes
+
+Before launch, 75 means the wait limit expired or a nested run found no free slot, 1 means a sensor or OS error (including a lost sensor while waiting), 2 means invalid options, and 126 or 127 means the command was unavailable. Once launched, the command owns its exit code.
