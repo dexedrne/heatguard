@@ -2,7 +2,7 @@
 
 A job queue for Linux laptops that run hot. Put `heatguard run --` in front of a build, a test run or a coding agent. It waits until the CPU has cooled down and a slot is free, then starts the command at low priority on two CPUs.
 
-One Python file. No daemon, no root, nothing to install. You need Linux and Python 3.10+.
+One Python file. No daemon, no root, nothing to install. You need Linux and Python 3.10 or newer.
 
 ```sh
 git clone https://github.com/dexedrne/heatguard.git
